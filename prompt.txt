@@ -1,9 +1,0 @@
-Build a make.fun entry for "Undervisited Radar: Rank the Next Roblox Breakout"
-(slug u-janzen-madsen-2-undervisited-radar-rank-the-next-3384a9d4, $500, free,
-Forecasting, program/v1). Program in Python stdlib, deterministic: read one
-Roblox snapshot (games: id, name, creator, visits, favorites, avg_session_min,
-days_since_release, 14 daily visits) and rank the <25k-visit games most likely
-to pass 100k visits in 30 days. Strategy: momentum extrapolation from 2-week
-trend, spike clipping, favorites/session quality weight, age normalization,
-empty answer when no game projects past 100k. I/O per kit RULES.txt:
-read /input/<id>.in, write /output/<id>.out. Repo: main.py + README + LICENSE.
