@@ -35,6 +35,13 @@ stdin/stdout as a fallback for local testing). Answer format:
 5. **Quiet-week guard:** only games projected to reach 100,000 total visits
    are picked at all. If none qualifies, the answer is an empty list —
    on a week where nothing breaks out, any pick scores 0 and empty scores 1.
+6. **Platform guard + adaptive list:** the median daily-growth factor over
+   the whole snapshot tells the week type (calibrated on the 12 practice
+   snapshots: no-breakout weeks sit below 0.985, quiet weeks ~0.99, normal
+   ~1.00, viral ~1.03). Below 0.985 the answer is empty. Otherwise the
+   list length follows the week: 10 picks on viral weeks, 8 on normal
+   weeks, 4 on quiet weeks — short lists avoid diluting the score when
+   only a few games can break out.
 
 ## Run locally
 
