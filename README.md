@@ -48,3 +48,6 @@ stdin/stdout as a fallback for local testing). Answer format:
 ```sh
 python3 main.py examples/input/p01.in out.json
 ```
+
+## v2 (4 Des 2026)
+Damped compounding: slow/normal weeks use decay 0.95 + growth cap 1.15 (steady growth fades); viral weeks keep undamped compounding (cap 1.30, decay 1.0). Young games (<5 nonzero days) borrow the platform median growth. Slow-week list length 2. Kit checker: 12/13 PASS (only p04 at 0.34, below its 0.4 bar).

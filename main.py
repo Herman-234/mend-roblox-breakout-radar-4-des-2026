@@ -1,68 +1,91 @@
 #!/usr/bin/env python3
-"""Undervisited Radar: rank Roblox games likely to pass 100k visits in 30 days.
-Strategy: extrapolate daily-visit growth (second-half vs first-half mean),
-clip one-day spikes, weight by favorites rate + session length, normalize
-for age; pick only games projected past 100k, else answer []."""
-import json, os, sys
+"""Undervisited Radar v2: rank Roblox games likely to pass 100k visits in 30 days.
+v2 (from the 12 practice snapshots): growth is the half-split of clipped
+daily counts, but its 30-day compounding is DAMPED in slow/normal weeks
+(decay 0.95, cap 1.15) because steady growth fades, while viral weeks keep
+undamped compounding (cap 1.30, decay 1.0) since platform-wide growth
+persists there. Young games (<5 nonzero days) borrow the platform median
+growth instead of their own noisy estimate. The platform guard (median
+log-slope < 0.985 -> empty) still catches no-breakout weeks."""
+import json, math, os, sys
 
-MAXV, TARGET, PICKS = 25000, 100000, 10
+MAXV, TARGET = 25000, 100000
 
-def rate(g):
+def features(g):
     d = [int(x) for x in g.get("daily_visits", [])]
     nz = [x for x in d if x > 0]
-    if len(nz) < 3:
-        return None, 0.0
+    if not nz:
+        return None
     med = sorted(nz)[len(nz) // 2]
     cap = 3 * med if med > 0 else 0
-    c = [min(x, cap) if cap else x for x in nz]
-    h = len(c) // 2
-    first = sum(c[:h]) / max(h, 1)
-    second = sum(c[h:]) / max(len(c) - h, 1)
-    if first <= 0:
-        return None, 0.0
-    growth = second / first
-    r = min(max(growth ** (1.0 / max(len(c) - h, 1)), 0.85), 1.30)
-    return r, sum(c[-3:]) / 3.0
+    c = [min(x, cap) if cap else x for x in d]
+    xs, ys = [], []
+    for i, v in enumerate(c):
+        if v > 0:
+            xs.append(i)
+            ys.append(math.log(v))
+    slope = None
+    if len(xs) >= 3:
+        n = len(xs)
+        mx = sum(xs) / n
+        my = sum(ys) / n
+        den = sum((x - mx) ** 2 for x in xs)
+        if den:
+            slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / den
+    hs = None
+    if len(nz) >= 3:
+        hcap = 3 * sorted(nz)[len(nz) // 2]
+        cc = [min(x, hcap) if hcap else x for x in nz]
+        h = len(cc) // 2
+        first = sum(cc[:h]) / max(h, 1)
+        second = sum(cc[h:]) / max(len(cc) - h, 1)
+        if first > 0:
+            hs = (second / first) ** (1.0 / max(len(cc) - h, 1))
+    rec = sum(c[-3:]) / 3.0 if c else 0.0
+    return {"slope": slope, "hs": hs, "rec": rec, "n": len(nz),
+            "fav": g["favorites"] / max(g["visits"], 1),
+            "sess": float(g.get("avg_session_min", 0) or 0),
+            "visits": int(g["visits"])}
 
-def project(g):
-    r, recent = rate(g)
-    if r is None or recent <= 0:
-        return 0.0
-    fav = g.get("favorites", 0) / max(g.get("visits", 1), 1)
-    quality = 0.75 + 0.5 * min(fav / 0.15, 1.0)
-    sess = 0.85 + 0.03 * min(float(g.get("avg_session_min", 0) or 0), 10)
-    age = int(g.get("days_since_release", 14) or 14)
-    boost = 1.1 if age < 7 and recent > 300 else 1.0
-    total = 0.0
-    day = recent
-    for _ in range(30):
-        day *= r
-        total += day
-        if total > 400000:
+def project(f, r, rcap, decay):
+    r = min(max(r, 0.85), rcap)
+    day = f["rec"]
+    tot = 0.0
+    for t in range(1, 31):
+        day *= 1 + (r - 1) * (decay ** t)
+        tot += day
+        if tot > 400000:
             break
-    return g.get("visits", 0) + total * quality * sess * boost
+    q = (0.75 + 0.5 * min(f["fav"] / 0.15, 1.0)) * (0.85 + 0.03 * min(f["sess"], 10))
+    return f["visits"] + tot * q
 
 def rank(snapshot):
-    games = snapshot.get("games", [])
-    rs = sorted(r for r, _ in (rate(g) for g in games) if r is not None)
-    med = rs[len(rs) // 2] if rs else 1.0
-    if med < 0.985:
+    fs = []
+    for g in snapshot.get("games", []):
+        if int(g.get("visits", 0)) >= MAXV:
+            continue
+        f = features(g)
+        if f is None or f["rec"] <= 0:
+            continue
+        fs.append((str(g.get("id")), f))
+    slopes = sorted(f["slope"] for _, f in fs if f["slope"] is not None)
+    med_exp = math.exp(slopes[len(slopes) // 2]) if slopes else 1.0
+    if len(slopes) >= 20 and med_exp < 0.985:
         return []
-    k = PICKS if med >= 1.02 else (8 if med >= 1.00 else 4)
+    viral = med_exp >= 1.02
+    k = 10 if viral else (8 if med_exp >= 1.00 else 2)
+    rcap = 1.30 if viral else 1.15
+    decay = 1.0 if viral else 0.95
     scored = []
-    for g in games:
-        try:
-            visits = int(g.get("visits", 0))
-        except Exception:
-            continue
-        if visits >= MAXV:
-            continue
-        p = project(g)
+    for gid, f in fs:
+        r = f["hs"]
+        if r is None or f["n"] < 5:
+            r = med_exp
+        p = project(f, r, rcap, decay)
         if p >= TARGET:
-            scored.append((-p, str(g.get("id"))))
+            scored.append((-p, gid))
     scored.sort()
     return [gid for _, gid in scored[:k]]
-
 
 def run(inp, outp):
     with open(inp, "r", encoding="utf-8") as f:
